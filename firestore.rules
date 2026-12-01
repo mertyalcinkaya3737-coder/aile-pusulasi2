@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function familyPath(fid) { return /databases/$(database)/documents/families/$(fid); }
+    function parentOf(fid) { return signedIn() && get(familyPath(fid)).data.parentUid == request.auth.uid; }
+    function childOf(fid) { return signedIn() && get(familyPath(fid)).data.childUid == request.auth.uid; }
+    function memberOf(fid) { return parentOf(fid) || childOf(fid); }
+
+    match /families/{fid} {
+      allow create: if signedIn()
+        && request.resource.data.parentUid == request.auth.uid
+        && request.resource.data.childUid == null;
+      allow get: if memberOf(fid) || (signedIn() && resource.data.childUid == null && resource.data.createdAt is timestamp && resource.data.createdAt > request.time - duration.value(10, 'm'));
+      allow list: if false;
+      allow update: if signedIn() && (
+        (parentOf(fid) && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['stream_request', 'stream_mode', 'camera_facing', 'camera_torch', 'stream_denied']))
+        || (resource.data.childUid == null
+          && request.resource.data.childUid == request.auth.uid
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['childUid', 'pairedAt']))
+        || (childOf(fid) && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['stream_active', 'currentSessionId', 'stream_request', 'stream_denied']))
+      );
+      allow delete: if false;
+
+      match /commands/{commandId} {
+        allow read: if memberOf(fid);
+        allow create, delete: if parentOf(fid) && commandId == 'latest';
+        allow update: if (parentOf(fid) && commandId == 'latest') ||
+          (childOf(fid) && commandId == 'latest'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['action'])
+            && request.resource.data.action == 'IDLE');
+      }
+      match /live_location/{locationId} {
+        allow read: if memberOf(fid);
+        allow write: if childOf(fid) && locationId == 'current';
+      }
+      match /location_history/{historyId} {
+        allow read: if memberOf(fid);
+        allow create: if childOf(fid);
+        allow delete: if parentOf(fid);
+      }
+      match /usage_stats/{dateId} {
+        allow read: if memberOf(fid);
+        allow write: if childOf(fid);
+      }
+      match /controls/{controlId} {
+        allow read: if memberOf(fid);
+        allow write: if parentOf(fid) && controlId in ['block_list', 'screen_limits', 'geofence', 'schedule_rules'];
+      }
+      match /notifications/{notifId} {
+        allow read: if memberOf(fid);
+        allow create: if childOf(fid);
+      }
+      match /geofence_events/{eventId} {
+        allow read: if memberOf(fid);
+        allow create: if childOf(fid);
+      }
+      match /stream_sessions/{sessionId} {
+        allow read, write: if memberOf(fid);
+        match /{candidateCollection}/{candidateId} {
+          allow read, write: if memberOf(fid)
+            && candidateCollection in ['cameraCandidates', 'viewerCandidates'];
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Aile Pusulası</string>
+    <string name="accessibility_service_description">Yalnızca ebeveynin kısıtladığı uygulama paketlerini algılayıp görünür uyarı göstermek için kullanılır. Ekran içeriği okunmaz veya kaydedilmez.</string>
+</resources>
